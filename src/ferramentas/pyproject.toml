@@ -1,0 +1,28 @@
+[project]
+name = "ferramentas"
+version = "1.0.0"
+description = "Ferramentas de linha de comando do projeto"
+requires-python = ">=3.12,<3.13"
+dependencies = ["comum[features]", "treino", "lightgbm>=4.5", "scikit-learn>=1.5", "matplotlib>=3.9", "cryptography>=43", "typst>=0.12", "pypdf>=5"]
+
+[project.scripts]
+baixar-dados = "ferramentas.baixar_dados:main"
+explorar-dados = "ferramentas.explorar_dados:main"
+preparar = "ferramentas.preparar:main"
+treinar-offline = "ferramentas.treinar_offline:main"
+simular-queda = "ferramentas.simular_queda:main"
+testar-seguranca = "ferramentas.testar_seguranca:main"
+coletar-resultados = "ferramentas.coletar_resultados:main"
+gerar-diagrama = "ferramentas.gerar_diagrama:main"
+gerar-relatorio = "ferramentas.gerar_relatorio:main"
+
+[tool.uv.sources]
+comum = { workspace = true }
+treino = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""

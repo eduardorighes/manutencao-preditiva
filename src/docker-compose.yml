@@ -1,0 +1,206 @@
+# Simulação completa: borda (gateways) → broker MQTT (TLS) → nuvem (ingestão, MongoDB,
+# treino, inferência, dashboard). Antes do primeiro `up`, rode `uv run preparar`.
+name: manutencao-preditiva
+
+x-servico: &servico
+  restart: unless-stopped
+  init: true
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-gateway: &gateway
+  <<: *servico
+  build: { context: ., dockerfile: gateway/Dockerfile }
+  image: manutencao-preditiva/gateway
+  depends_on:
+    # os gateways só começam quando a nuvem já assinou os tópicos (senão as primeiras
+    # mensagens seriam descartadas pelo broker por falta de assinante)
+    ingestao: { condition: service_healthy }
+    inferencia: { condition: service_healthy }
+  networks: [borda]
+  volumes:
+    - ./dados:/dados:ro
+    - ./broker/certs/ca.crt:/certs/ca.crt:ro
+
+x-gw-env: &gw-env
+  MQTT_HOST: broker
+  MQTT_PORT: "8883"
+  CICLOS_POR_SEGUNDO: "2"        # ritmo de cada motor ao vivo
+  MOTORES_SIMULTANEOS: "4"       # motores operando ao mesmo tempo por fábrica
+  ATRASO_INICIAL_S: "20"         # dá tempo do gateway histórico alimentar o primeiro treino
+
+services:
+  broker:
+    <<: *servico
+    image: eclipse-mosquitto:2
+    networks: [borda, nuvem]     # único serviço nas duas redes: a ponte entre borda e nuvem
+    ports: ["8883:8883"]         # exposto ao host só para os testes de segurança
+    # Copia configuração, senhas e certificados para dentro do container com dono
+    # "mosquitto" e permissão 0700/0600 (o Mosquitto recusa arquivos legíveis por todos).
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /mosquitto/certs &&
+        cp /origem/mosquitto.conf /origem/passwd /origem/acl /mosquitto/config/ &&
+        cp /origem/certs/ca.crt /origem/certs/broker.crt /origem/certs/broker.key /mosquitto/certs/ &&
+        chown -R mosquitto:mosquitto /mosquitto/config /mosquitto/certs /mosquitto/data &&
+        chmod 0700 /mosquitto/config/passwd /mosquitto/config/acl &&
+        chmod 0600 /mosquitto/certs/broker.key &&
+        exec mosquitto -c /mosquitto/config/mosquitto.conf
+    volumes:
+      - ./broker:/origem:ro
+      - broker-dados:/mosquitto/data
+
+  mongodb:
+    <<: *servico
+    image: mongo:8.0
+    networks: [nuvem]            # sem "ports": não fica acessível de fora
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /run/secrets/mongo_root
+    secrets: [mongo_root, mongo_ingestao, mongo_treino, mongo_inferencia, mongo_dashboard]
+    volumes:
+      - mongo-dados:/data/db
+      - ./mongo/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  ingestao:
+    <<: *servico
+    build: { context: ., dockerfile: ingestao/Dockerfile }
+    image: manutencao-preditiva/ingestao
+    depends_on:
+      broker: { condition: service_started }
+      mongodb: { condition: service_healthy }
+    networks: [nuvem]
+    secrets:
+      - mongo_ingestao
+      - { source: mqtt_ingestao, target: mqtt_senha }
+    volumes: [./broker/certs/ca.crt:/certs/ca.crt:ro]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/pronto"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+
+  inferencia:
+    <<: *servico
+    build: { context: ., dockerfile: inferencia/Dockerfile }
+    image: manutencao-preditiva/inferencia
+    depends_on:
+      broker: { condition: service_started }
+      mongodb: { condition: service_healthy }
+    networks: [nuvem]
+    secrets:
+      - mongo_inferencia
+      - { source: mqtt_inferencia, target: mqtt_senha }
+    environment:
+      LIMITE_ALERTA: "30"
+      CICLOS_CONSECUTIVOS: "2"
+    volumes:
+      - modelos:/modelos:ro      # só leitura: quem escreve modelos é o treino
+      - ./broker/certs/ca.crt:/certs/ca.crt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/pronto"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+
+  treino:
+    <<: *servico
+    build: { context: ., dockerfile: treino/Dockerfile }
+    image: manutencao-preditiva/treino
+    depends_on:
+      mongodb: { condition: service_healthy }
+    networks: [nuvem]
+    secrets: [mongo_treino]
+    environment:
+      MIN_MOTORES_INICIAL: "30"  # primeiro treino: os 30 motores do gateway histórico
+      MIN_MOTORES_NOVOS: "10"    # retreino a cada 10 motores novos que falharem
+    volumes:
+      - modelos:/modelos
+      - ./dados:/dados:ro        # só o test_FD001/RUL_FD001 (validação fixa)
+
+  dashboard:
+    <<: *servico
+    build: { context: ., dockerfile: dashboard/Dockerfile }
+    image: manutencao-preditiva/dashboard
+    depends_on:
+      mongodb: { condition: service_healthy }
+    networks: [nuvem]
+    secrets: [mongo_dashboard]
+    ports: ["8501:8501"]
+
+  # --- borda: um gateway por fábrica -------------------------------------
+  gateway-historico:
+    <<: *gateway
+    secrets: [{ source: mqtt_f0, target: mqtt_senha }]
+    environment:
+      <<: *gw-env
+      FABRICA: f0
+      MOTORES: "1-30"
+      CICLOS_POR_SEGUNDO: "0"    # 0 = sem atraso: despeja o histórico de uma vez
+      MOTORES_SIMULTANEOS: "0"   # 0 = todos
+      ATRASO_INICIAL_S: "0"
+    volumes:
+      - ./dados:/dados:ro
+      - ./broker/certs/ca.crt:/certs/ca.crt:ro
+      - buffer-f0:/buffer
+
+  gateway-1:
+    <<: *gateway
+    secrets: [{ source: mqtt_f1, target: mqtt_senha }]
+    environment: { <<: *gw-env, FABRICA: f1, MOTORES: "31-53" }
+    volumes:
+      - ./dados:/dados:ro
+      - ./broker/certs/ca.crt:/certs/ca.crt:ro
+      - buffer-f1:/buffer
+
+  gateway-2:
+    <<: *gateway
+    secrets: [{ source: mqtt_f2, target: mqtt_senha }]
+    environment: { <<: *gw-env, FABRICA: f2, MOTORES: "54-76" }
+    volumes:
+      - ./dados:/dados:ro
+      - ./broker/certs/ca.crt:/certs/ca.crt:ro
+      - buffer-f2:/buffer
+
+  gateway-3:
+    <<: *gateway
+    secrets: [{ source: mqtt_f3, target: mqtt_senha }]
+    environment: { <<: *gw-env, FABRICA: f3, MOTORES: "77-100" }
+    volumes:
+      - ./dados:/dados:ro
+      - ./broker/certs/ca.crt:/certs/ca.crt:ro
+      - buffer-f3:/buffer
+
+networks:
+  borda:
+  nuvem:
+
+volumes:
+  mongo-dados:
+  broker-dados:
+  modelos:
+  buffer-f0:
+  buffer-f1:
+  buffer-f2:
+  buffer-f3:
+
+secrets:
+  mongo_root:       { file: ./secrets/mongo_root.txt }
+  mongo_ingestao:   { file: ./secrets/mongo_ingestao.txt }
+  mongo_treino:     { file: ./secrets/mongo_treino.txt }
+  mongo_inferencia: { file: ./secrets/mongo_inferencia.txt }
+  mongo_dashboard:  { file: ./secrets/mongo_dashboard.txt }
+  mqtt_ingestao:    { file: ./secrets/mqtt_ingestao.txt }
+  mqtt_inferencia:  { file: ./secrets/mqtt_inferencia.txt }
+  mqtt_f0:          { file: ./secrets/mqtt_f0.txt }
+  mqtt_f1:          { file: ./secrets/mqtt_f1.txt }
+  mqtt_f2:          { file: ./secrets/mqtt_f2.txt }
+  mqtt_f3:          { file: ./secrets/mqtt_f3.txt }

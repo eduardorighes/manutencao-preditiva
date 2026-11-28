@@ -1,0 +1,19 @@
+# ACL do Mosquitto. %u = nome do usuário (no caso dos gateways, o id da fábrica).
+# Cada gateway só publica nos tópicos da própria fábrica e só lê os próprios comandos.
+pattern write fabrica/%u/#
+pattern read  fabrica/%u/motor/+/comando
+pattern write gateway/%u/status
+
+user ingestao
+topic read fabrica/+/motor/+/leitura
+topic read fabrica/+/motor/+/fim
+topic read gateway/+/status
+
+user inferencia
+topic read  fabrica/+/motor/+/leitura
+topic write fabrica/+/motor/+/comando
+
+# usado só pela ferramenta testar-seguranca (somente leitura)
+user monitor
+topic read fabrica/#
+topic read gateway/#

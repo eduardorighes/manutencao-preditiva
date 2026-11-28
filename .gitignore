@@ -1,0 +1,17 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Dados baixados e segredos gerados (não versionar)
+src/dados/
+src/secrets/
+src/broker/passwd
+src/broker/certs/
+
+# Sistema
+.DS_Store
+
+# Relatório
+relatorio

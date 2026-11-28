@@ -1,0 +1,36 @@
+# Raiz do workspace uv. Não é um pacote: só agrupa os serviços e as ferramentas.
+[project]
+name = "manutencao-preditiva"
+version = "1.0.0"
+description = "Manutenção preditiva de motores com IoT, Big Data e IA (NASA C-MAPSS) — simulação com Docker Compose"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "comum[features,mongo]",
+    "gateway",
+    "ingestao",
+    "inferencia",
+    "treino",
+    "dashboard",
+    "ferramentas",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["comum", "gateway", "ingestao", "inferencia", "treino", "dashboard", "ferramentas"]
+
+[tool.uv.sources]
+comum = { workspace = true }
+gateway = { workspace = true }
+ingestao = { workspace = true }
+inferencia = { workspace = true }
+treino = { workspace = true }
+dashboard = { workspace = true }
+ferramentas = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

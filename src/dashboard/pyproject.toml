@@ -1,0 +1,16 @@
+[project]
+name = "dashboard"
+version = "1.0.0"
+description = "Interface Streamlit lendo o MongoDB"
+requires-python = ">=3.12,<3.13"
+dependencies = ["comum[mongo,features]", "streamlit>=1.40", "altair>=5"]
+
+[tool.uv.sources]
+comum = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
