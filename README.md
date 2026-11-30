@@ -90,7 +90,7 @@ Todos os comandos abaixo funcionam igual no Windows (PowerShell), no macOS e no 
 ### 2.1 Preparar
 
 ```bash
-git clone <URL-do-repositório> manutencao-preditiva
+git clone https://github.com/eduardorighes/manutencao-preditiva.git manutencao-preditiva
 cd manutencao-preditiva/src
 
 uv sync                  # cria o ambiente com Python 3.12 e instala as dependências (uv.lock)
